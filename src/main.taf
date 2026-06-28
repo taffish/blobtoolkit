@@ -1,0 +1,2 @@
+<taf-app:container:ghcr.io/taffish/blobtoolkit:4.5.3-r1$@[docker/podman: --platform linux/amd64]>
+blobtools ::*ARGV*::
