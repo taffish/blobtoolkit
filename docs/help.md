@@ -1,4 +1,4 @@
-taf-blobtoolkit 4.5.3-r1
+taf-blobtoolkit 4.5.5-r1
 
 TAFFISH wrapper for BlobToolKit BlobTools2. The primary upstream command is
 blobtools, used for genome assembly QC BlobDir creation, filtering,
@@ -33,7 +33,8 @@ Common commands:
 Create a small BlobDir from an assembly FASTA:
   taf-blobtoolkit blobtools create --fasta assembly.fa AssemblyBlobDir
 
-Add common data types to an existing BlobDir:
+Add common data types to an existing BlobDir. --busco accepts supported BUSCO
+and Compleasm full-table output:
   taf-blobtoolkit blobtools add --busco full_table.tsv AssemblyBlobDir
   taf-blobtoolkit blobtools add --cov reads.bam AssemblyBlobDir
   taf-blobtoolkit blobtools add --hits blast.tsv --taxdump taxdump/ AssemblyBlobDir
@@ -56,7 +57,8 @@ Validate:
 Local viewer and plots:
   blobtools view and blobtools host are available, but the upstream host
   package is deprecated and needs the bundled 4.5.0 API/viewer binaries.
-  The Python blobtools CLI itself is 4.5.3.
+  The upstream tag is 4.5.5, while blobtools and btk report 4.5.4 because that
+  is the version declared in the tagged Python source.
 
   Start a local viewer by mapping the viewer/API port range:
     TAFFISH_CONTAINER_BACKEND=docker \
@@ -87,4 +89,4 @@ Docs:
   https://blobtoolkit.genomehubs.org/
   https://blobtoolkit.genomehubs.org/blobtools2/blobtools2-tutorials/
   https://pipelines.tol.sanger.ac.uk/blobtoolkit
-  https://github.com/genomehubs/blobtoolkit/tree/4.5.3
+  https://github.com/genomehubs/blobtoolkit/tree/4.5.5

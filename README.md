@@ -9,36 +9,38 @@ Package identity:
 
 - name: `blobtoolkit`
 - command: `taf-blobtoolkit`
-- version: `4.5.3-r1`
+- version: `4.5.5-r1`
 - kind: `tool`
-- image: `ghcr.io/taffish/blobtoolkit:4.5.3-r1`
+- image: `ghcr.io/taffish/blobtoolkit:4.5.5-r1`
 - upstream source: `genomehubs/blobtoolkit`
-- upstream tag: `4.5.3`
+- upstream tag: `4.5.5`
+- upstream CLI runtime string: `blobtoolkit v4.5.4`
 - primary upstream command: `blobtools`
 - native platform: `linux/amd64`
 
 ## What This App Packages
 
-This app packages the upstream BlobToolKit Python CLI from tag `4.5.3`, using
-the Bioconda `blobtoolkit=4.5.3` package as the main runtime source. The
-primary upstream command is `blobtools`; invoke its subcommands as
-`taf-blobtoolkit blobtools ...`.
+This app packages the upstream BlobToolKit Python CLI from tag `4.5.5`. It uses
+Bioconda `blobtoolkit=4.5.3` as a pinned dependency base, then installs the
+checksummed `4.5.5` source over that environment. The primary upstream command
+is `blobtools`; invoke its subcommands as `taf-blobtoolkit blobtools ...`.
 
 It also installs:
 
 - `btk`, the upstream aggregate CLI.
-- `blobtoolkit-host==4.5.0`, because upstream `blobtools host` and local
-  `blobtools view` load that optional package.
+- `blobtoolkit-host==4.5.1` from the same upstream source tag, because
+  `blobtools host` and local `blobtools view` load that optional package.
 - the upstream `blobtoolkit-api-linux` and `blobtoolkit-viewer-linux` binaries
   from the GitHub `4.5.0` release assets.
 - Firefox, geckodriver, Selenium, PyVirtualDisplay, and Xvfb for local viewer
   and plot commands.
 
-The version choice is intentional. GitHub Releases currently stop at `4.5.0`,
-but the repository tag, source `setup.py`, README title, and Bioconda package
-all report `4.5.3`. The GitHub release page is therefore treated as stale for
-the Python CLI version. Its `4.5.0` binary assets are still used for the local
-API/viewer because upstream has not published newer release binaries there.
+The version split is upstream-derived and intentional. The Git tag is `4.5.5`,
+but its root `setup.py`, `blobtools --version`, and `btk --version` still report
+`4.5.4`; the tag itself only changes upstream wheel validation after the
+`4.5.4` code bump. Bioconda currently stops at `4.5.3`, so it is not used as
+the final code source. GitHub Releases and standalone API/viewer binaries still
+stop at `4.5.0`, so those checksummed assets remain in use.
 
 ## Scope
 
@@ -46,6 +48,7 @@ This app supports:
 
 - `blobtools create`, `add`, `filter`, `remove`, `replace`, and `validate`
   for BlobDir creation and command-line dataset manipulation.
+- BUSCO and Compleasm full-table parsing through `blobtools add --busco`.
 - `blobtools view` and `blobtools host` for local viewer/plot workflows, with
   the upstream host deprecation note preserved.
 - `btk --version` and `btk blobtools ...` command-mode access.
@@ -75,7 +78,7 @@ taf install blobtoolkit
 Install the exact release:
 
 ```sh
-taf install blobtoolkit 4.5.3-r1
+taf install blobtoolkit 4.5.5-r1
 ```
 
 For local testing before publication:
@@ -275,7 +278,8 @@ The smoke test covers:
 - existence of `blobtoolkit-api`, `blobtoolkit-viewer`, Firefox, geckodriver,
   and Xvfb.
 - a self-contained offline functional path that creates a tiny FASTA-derived
-  BlobDir, validates it, filters it, and checks the exported table.
+  BlobDir, validates it, filters it, checks the exported table, and imports a
+  small Compleasm BUSCO-compatible result.
 
 The smoke test does not start a long-lived browser session, download databases,
 or validate scientific interpretation on production assemblies.
@@ -298,7 +302,7 @@ Upstream citation guidance:
 
 - Homepage: <https://blobtoolkit.genomehubs.org/>
 - Source: <https://github.com/genomehubs/blobtoolkit>
-- Tag used here: <https://github.com/genomehubs/blobtoolkit/tree/4.5.3>
+- Tag used here: <https://github.com/genomehubs/blobtoolkit/tree/4.5.5>
 - Tutorials: <https://blobtoolkit.genomehubs.org/blobtools2/blobtools2-tutorials/>
 - Production pipeline: <https://pipelines.tol.sanger.ac.uk/blobtoolkit>
 - Bioconda package: <https://anaconda.org/bioconda/blobtoolkit>
