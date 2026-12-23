@@ -1,0 +1,555 @@
+#!/opt/conda/bin/python
+"""Serve one local BlobDir using the unmodified upstream Viewer and API."""
+
+import argparse
+import contextlib
+import ctypes
+import gzip
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import select
+import shlex
+import signal
+import socket
+import socketserver
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import zlib
+
+ASSET_INDEX = Path("/opt/blobtoolkit/share/viewer-assets.json")
+PROBE = "/view/js/npm.babel.38ea1bec670258c56f69.js"
+# The pinned API 4.5.4 uses winston-daily-rotate-file with these two
+# options hashes. Check the audit paths and rotation policy on upgrade.
+AUDIT_NAMES = (
+    ".4747093458e73487a0bee688d62f3be44f90910c-audit.json",
+    ".59aa5d86fdd48d6710db0939c7e8796fe6d438b8-audit.json",
+)
+
+
+class Relay(socketserver.ThreadingUnixStreamServer):
+    """Private SSH stream-local endpoint for an isolated network namespace."""
+
+    daemon_threads = True
+
+    def __init__(self, path, port):
+        self.port = port
+        super().__init__(str(path), Forward)
+
+
+class Forward(socketserver.BaseRequestHandler):
+    def handle(self):
+        with contextlib.suppress(OSError), socket.create_connection(
+            ("127.0.0.1", self.server.port), timeout=5
+        ) as upstream:
+            client = self.request
+            client.settimeout(5)
+            peers = {client: upstream, upstream: client}
+            while peers:
+                readable, _, _ = select.select(list(peers), [], [], 60)
+                if not readable:
+                    break
+                for src in readable:
+                    data = src.recv(65536)
+                    if data:
+                        peers[src].sendall(data)
+                    else:
+                        peers.pop(src).shutdown(socket.SHUT_WR)
+
+
+def arguments():
+    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    p.add_argument("directory", type=Path, help="existing local BlobDir")
+    p.add_argument("--view", choices=("blob", "snail", "cumulative"), default="snail")
+    p.add_argument("--port", type=int, default=8080, help="Viewer listen port (8080)")
+    p.add_argument("--api-port", type=int, default=8000, help="API listen port (8000)")
+    p.add_argument("--host-port", type=int, help="browser port, defaults to --port")
+    p.add_argument("--host-api-port", type=int, help="browser API port, defaults to --api-port")
+    p.add_argument("--timeout", type=int, default=30, help="startup timeout in seconds")
+    p.add_argument("--socket-dir", type=Path,
+                   help="new absolute path in a private bind, for SSH with --net --network none")
+    a = p.parse_args()
+    if a.host_port is None:
+        a.host_port = a.port
+    if a.host_api_port is None:
+        a.host_api_port = a.api_port
+    for pair in ((a.port, a.api_port), (a.host_port, a.host_api_port)):
+        if pair[0] == pair[1] or not all(1024 <= i <= 65535 for i in pair):
+            p.error("choose distinct Viewer and API ports in 1024..65535")
+    if not 1 <= a.timeout <= 600:
+        p.error("--timeout must be in 1..600")
+    if a.socket_dir is not None or Path("/.singularity.d").is_dir():
+        devices = {name for _, name in socket.if_nameindex()}
+        if devices != {"lo"}:
+            p.error("Apptainer and socket mode require --net --network none")
+    if a.socket_dir is not None:
+        path = a.socket_dir
+        if not path.is_absolute() or path.resolve() != path or os.path.lexists(path):
+            p.error("choose a new absolute --socket-dir without symlinks")
+        if len(os.fsencode(path)) > 96 or re.search(r"[:\r\n]", str(path)):
+            p.error("choose a shorter --socket-dir without colon or newline")
+        if not path.parent.is_dir() or path.parent.stat().st_uid != os.geteuid() or path.parent.stat().st_mode & 0o077:
+            p.error("use a private parent owned by you (mode 0700)")
+    try:
+        root = a.directory.resolve(strict=True)
+        if root != Path(os.path.abspath(a.directory)):
+            raise ValueError("choose a path without symlinks")
+        meta = load(root, "meta")
+        if not isinstance(meta.get("fields"), list) or not meta["fields"]:
+            raise ValueError("no fields")
+        for key in ("identifiers", "length", "gc", "ncount"):
+            values = load(root, key)["values"]
+            if not isinstance(values, list) or len(values) != meta["records"] or not values:
+                raise ValueError(f"records and {key} disagree")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", root.name):
+            raise ValueError("use a simple dataset basename, without spaces")
+        for f in root.iterdir():
+            if f.is_symlink() or not f.is_file():
+                raise ValueError("expected a flat directory of ordinary files")
+    except (OSError, AttributeError, KeyError, TypeError, ValueError) as exc:
+        p.error(f"invalid BlobDir ({exc}). Create one with blobtools create --fasta input.fa BlobDir")
+    a.directory = root
+    a.records = meta["records"]
+    for port in (a.port, a.api_port):
+        try:
+            with socket.socket() as test:
+                test.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                test.bind(("", port))
+        except OSError as exc:
+            p.error(f"cannot listen on {port}: {exc}")
+    return a
+
+
+def load(path, key):
+    f = path / (key + ".json")
+    if f.is_file() and not f.is_symlink():
+        with f.open("rb") as handle:
+            return json.load(handle)
+    f = f.with_suffix(".json.gz")
+    if not f.is_file() or f.is_symlink():
+        raise ValueError(f"missing {key}.json or {key}.json.gz")
+    with gzip.open(f) as handle:
+        return json.load(handle)
+
+
+def request(port, path):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=0.4)
+    try:
+        conn.request("GET", path)
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError(f"{path} returned {response.status}")
+        return response.read()
+    finally:
+        conn.close()
+
+
+def identity(path):
+    def token(p):
+        st = p.lstat()
+        return st.st_dev, st.st_ino, stat.S_IFMT(st.st_mode), st.st_uid
+
+    return tuple(token(p) for p in reversed(path.parents)) + (token(path),)
+
+
+def check(path, expected):
+    if identity(path) != expected:
+        raise OSError(f"refusing to remove replaced path: {path}")
+
+
+def emit(message):
+    try:
+        os.write(2, (message + "\n").encode("utf-8", "backslashreplace"))
+    except OSError:
+        pass
+
+
+class LogWatch:
+    """Watch this session's log directory from before the API starts.
+
+    A new name alone is never evidence of its creator. Require a single
+    creation, no moves or replacement and an independent writer witness.
+    """
+    CREATE, CLOSE_WRITE = 0x100, 0x008
+    MOVE, DELETE = 0x0c0, 0x200
+    MASK = CREATE | CLOSE_WRITE | MOVE | DELETE
+    EVENT = struct.Struct("iIII")
+
+    def __init__(self, directory):
+        self.events = {}
+        libc = ctypes.CDLL(None, use_errno=True)
+        self.fd = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
+        if self.fd < 0 or libc.inotify_add_watch(self.fd, os.fsencode(directory), self.MASK) < 0:
+            error = ctypes.get_errno()
+            if self.fd >= 0:
+                os.close(self.fd)
+            raise OSError(error, "cannot watch private logs: " + os.strerror(error))
+
+    def read(self):
+        while True:
+            try:
+                buf = os.read(self.fd, 65536)
+            except BlockingIOError:
+                return
+            pos = 0
+            while pos < len(buf):
+                wd, mask, _, size = self.EVENT.unpack_from(buf, pos)
+                pos += self.EVENT.size
+                name = os.fsdecode(buf[pos:pos + size].rstrip(b"\0"))
+                pos += size
+                if wd < 0 or not name:  # queue overflow or watch removed
+                    raise OSError("lost private log creation events")
+                if not name.startswith(("access.log.", "error.log.")):
+                    continue
+                previous = self.events.get(name, ())
+                if len(previous) < 3:
+                    self.events[name] = previous + (mask,)
+
+    def created(self, path, closed=False):
+        return self.events.get(path.name) == (
+            (self.CREATE, self.CLOSE_WRITE) if closed else (self.CREATE,)
+        )
+
+
+def writing(pid, st, append):
+    """Require the supervised API itself to hold the original writer."""
+    root = Path("/proc") / str(pid)
+    for opened in (root / "fd").iterdir():
+        try:
+            if os.path.samestat(st, opened.stat()):
+                info = (root / "fdinfo" / opened.name).read_text()
+                flags = int(re.search(r"^flags:\s+([0-7]+)", info, re.M)[1], 8)
+                if ((flags & os.O_ACCMODE) in (os.O_WRONLY, os.O_RDWR)
+                        and bool(flags & os.O_APPEND) == append):
+                    return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
+def same_archive(fd, original):
+    """Compare the finished gzip with the still-pinned unlinked log."""
+    size = os.fstat(original).st_size
+    if size > 22 * 1024 * 1024 or os.fstat(fd).st_size > 23 * 1024 * 1024:
+        return False
+    try:
+        with os.fdopen(fd, "rb", closefd=False) as f, gzip.GzipFile(fileobj=f) as archive:
+            for pos in range(0, size, 65536):
+                if archive.read(65536) != os.pread(original, 65536, pos):
+                    return False
+            return not archive.read(1)
+    except (OSError, EOFError, zlib.error):
+        return False
+
+
+class Session:
+    def __init__(self, args):
+        self.args = args
+        self.interrupt = None
+        self.children = {}
+        self.relays = []
+        self.owned = {}
+        self.root = None
+        self.logs = None
+        self.handles = {}
+        self.watch = None
+        self.cache = None
+        self.pkg = None
+        self.assets = {}
+        self.empty = {}
+
+    def own(self, path):
+        self.owned[path] = identity(path)
+        return path
+
+    def pin(self, path, *, create=False, verify=None):
+        # Keep the descriptor open to prevent reuse of a removed inode.
+        parent = self.owned[path.parent]
+        check(path.parent, parent)
+        flags = os.O_CREAT | os.O_EXCL | os.O_RDWR if create else os.O_RDONLY | os.O_NONBLOCK
+        fd = os.open(path, flags | os.O_NOFOLLOW, 0o600)
+        try:
+            st = os.fstat(fd)
+            token = parent + ((st.st_dev, st.st_ino, stat.S_IFMT(st.st_mode), st.st_uid),)
+            check(path, token)
+            if not (stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and st.st_nlink == 1):
+                raise OSError(f"unexpected session file: {path}")
+            if not create and not verify(fd, st):
+                os.close(fd)
+                return None
+        except BaseException:
+            os.close(fd)
+            raise
+        self.handles[path] = fd
+        self.owned[path] = token
+        return fd
+
+    def reserve_logs(self):
+        # The rotator disables auditing on malformed (including empty) JSON.
+        # Supply its empty history. It fills in retention, hashes and records.
+        for name in AUDIT_NAMES:
+            fd = self.pin(self.logs / name, create=True)
+            with os.fdopen(fd, "w", closefd=False) as out:
+                json.dump({"auditLog": f"logs/{name}", "files": []}, out)
+        today = time.strftime("%Y-%m-%d")
+        for name in (f"access.log.{today}", f"error.log.{today}"):
+            self.pin(self.logs / name, create=True)
+
+    def rotations(self):
+        if not self.watch:
+            return
+        self.watch.read()
+        api = self.children.get("api")
+        if not self.watch.events or not api or api.poll() is not None:
+            return
+        check(self.logs, self.owned[self.logs])
+        for kind, audit in zip(("access", "error"), AUDIT_NAMES):
+            journal = self.logs / audit
+            check(journal, self.owned[journal])
+            try:
+                records = json.loads(os.pread(self.handles[journal], 1048576, 0))["files"]
+                names = [row["name"] for row in records]
+                pattern = rf"logs/{kind}\.log\.\d{{4}}-\d{{2}}-\d{{2}}(?:\.\d+)?"
+                if not names or not all(re.fullmatch(pattern, n) for n in names):
+                    continue
+            except (KeyError, ValueError, TypeError):
+                continue  # the API rewrites its audit in place
+            current = self.root / names[-1]
+            if current not in self.owned and self.watch.created(current):
+                self.pin(current, verify=lambda fd, st: writing(api.pid, st, True))
+            if current not in self.owned or len(names) < 2:
+                continue
+            previous = self.root / names[-2]
+            archive = self.logs / (previous.name + ".gz")
+            if previous not in self.handles or archive in self.owned:
+                continue
+            original = self.handles[previous]
+            # The API may close the gzip and unlink its input between two
+            # polls. Require that exact input, including the last bytes.
+            if self.watch.created(archive, closed=True) and os.fstat(original).st_nlink == 0:
+                self.pin(archive, verify=lambda fd, st: same_archive(fd, original))
+            elif self.watch.created(archive):
+                self.pin(archive, verify=lambda fd, st: writing(api.pid, st, False))
+
+    def verified_asset(self, path, fd):
+        expected = self.assets.get(path.name)
+        if not expected:
+            return False
+        st = os.fstat(fd)
+        if not st.st_size:
+            return self.empty.get(path) == st.st_mtime_ns
+        return (st.st_size == expected[0]
+                and hashlib.sha256(os.pread(fd, st.st_size + 1, 0)).hexdigest() == expected[1])
+
+    def prime_viewer(self):
+        # pkg picks a random directory on its first static GET, then uses
+        # writeFileSync on a content-derived name. Bracket that first request
+        # and reserve every remaining destination before announcing readiness.
+        self.assets = json.loads(ASSET_INDEX.read_text())
+        check(self.cache, self.owned[self.cache])
+        before = set(self.cache.iterdir())
+        data = request(self.args.port, PROBE)
+        check(self.cache, self.owned[self.cache])
+        added = set(self.cache.iterdir()) - before
+        if len(added) != 1:
+            raise RuntimeError("cannot identify Viewer's first extraction directory")
+        folder = added.pop()
+        st = folder.lstat()
+        if (not re.fullmatch(r"pkg-[A-Za-z0-9]{6}", folder.name)
+                or not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid()
+                or stat.S_IMODE(st.st_mode) != 0o700):
+            raise RuntimeError("unexpected Viewer extraction directory")
+        self.pkg = self.own(folder)
+        first = folder / hashlib.sha256(data.decode("latin1").encode()).hexdigest()
+        if self.pin(first, verify=lambda fd, st: self.verified_asset(first, fd)) is None:
+            raise RuntimeError("unexpected first Viewer asset")
+        for name in self.assets:
+            path = folder / name
+            if path != first:
+                st = os.fstat(self.pin(path, create=True))
+                self.empty[path] = st.st_mtime_ns
+
+    def stop(self, sig, _frame):
+        if not self.interrupt:
+            self.interrupt = sig
+
+    def run(self):
+        a = self.args
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, self.stop)
+        self.root = self.own(Path(tempfile.mkdtemp(dir="/tmp", prefix="btk-serve-")))
+        data = self.root / "datasets"
+        data.mkdir(mode=0o700)
+        self.own(data)
+        self.logs = self.root / "logs"
+        self.logs.mkdir(mode=0o700)
+        self.own(self.logs)
+        self.reserve_logs()
+        self.watch = LogWatch(self.logs)
+        self.cache = self.root / "viewer-tmp"
+        self.cache.mkdir(mode=0o700)
+        self.own(self.cache)
+        dataset = a.directory.name
+        (data / dataset).symlink_to(a.directory, target_is_directory=True)
+        self.own(data / dataset)
+        log = self.root / "service.log"
+        page = f"/view/{dataset}/dataset/{dataset}/{a.view}"
+        base = f"http://127.0.0.1:{a.host_port}"
+        api_url = f"http://127.0.0.1:{a.host_api_port}/api/v1"
+        mappings = [(a.port, a.host_port, "viewer"), (a.api_port, a.host_api_port, "api")]
+        forwards = []
+        if a.socket_dir:
+            a.socket_dir.mkdir(mode=0o700)
+            self.own(a.socket_dir)
+        for port, host, name in mappings:
+            target = f"127.0.0.1:{host}"
+            if a.socket_dir:
+                path = a.socket_dir / name
+                relay = Relay(path, port)
+                self.relays.append(relay)
+                self.own(path)
+                target = str(path)
+            forwards.append("-L " + shlex.quote(f"127.0.0.1:{host}:{target}"))
+        env = {k: v for k, v in os.environ.items() if not k.startswith("BTK_")}
+        env.update(HOME=str(self.root), TMPDIR=str(self.root), XDG_CACHE_HOME=str(self.root),
+                   BTK_HOST="127.0.0.1", BTK_CLIENT_PORT=str(a.port), BTK_API_PORT=str(a.api_port),
+                   BTK_API_URL=api_url, BTK_FILE_PATH=str(data), BTK_OUT_FILE_PATH=str(self.root),
+                   BTK_ORIGINS=base)
+        with os.fdopen(os.dup(self.pin(log, create=True)), "wb") as output:
+            emit(f"BlobToolKit is starting.\nOpen: {base}{page}\n"
+                 f"Remote: ssh -N {' '.join(forwards)} user@server\n"
+                 f"Press Ctrl-C to stop.\nInternal log: {log}")
+            start = time.monotonic()
+            for tool in ("api", "viewer"):
+                if self.interrupt:
+                    break
+                if tool == "viewer":
+                    env["TMPDIR"] = str(self.cache)
+                self.children[tool] = subprocess.Popen(
+                    ["blobtoolkit-" + tool], stdin=subprocess.DEVNULL, stdout=output,
+                    stderr=output, cwd=self.root, env=env, start_new_session=True
+                )
+            ready = False
+            pending = "API"
+            while True:
+                failed = [f"{name} exited ({proc.returncode})" for name, proc in self.children.items()
+                          if proc.poll() is not None]
+                if failed:
+                    raise RuntimeError(", ".join(failed))
+                self.rotations()
+                if self.interrupt:
+                    break
+                if not ready:
+                    if time.monotonic() - start > a.timeout:
+                        raise RuntimeError(f"{pending} readiness timed out")
+                    try:
+                        pending = "API"
+                        info = json.loads(request(a.api_port, "/api/v1/dataset/id/" + dataset))
+                        if info.get("records") != a.records:
+                            raise ValueError("wrong dataset")
+                        pending = "Viewer"
+                        if api_url.encode() not in request(a.port, page):
+                            raise ValueError("wrong Viewer configuration")
+                    except (OSError, ValueError, http.client.HTTPException):
+                        time.sleep(0.08)
+                        continue
+                    if self.interrupt or any(p.poll() is not None for p in self.children.values()):
+                        continue
+                    self.prime_viewer()
+                    self.rotations()
+                    if self.interrupt or any(p.poll() is not None for p in self.children.values()):
+                        continue
+                    for relay in self.relays:
+                        threading.Thread(target=relay.serve_forever, daemon=True).start()
+                    ready = True
+                    emit("BlobToolKit is ready.")
+                time.sleep(0.1)
+        emit(f"BlobToolKit is stopping ({signal.Signals(self.interrupt).name}).")
+        return 128 + self.interrupt
+
+    def close(self):
+        errors = []
+        pending = False
+        for proc in self.children.values():
+            if proc.pid > 1 and proc.poll() is None:
+                try:
+                    proc.terminate()
+                except OSError as exc:
+                    errors.append(exc)
+        for proc in self.children.values():
+            try:
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                pending = True
+                errors.append(exc)
+        for relay in self.relays:
+            try:
+                relay.server_close()
+            except OSError as exc:
+                errors.append(exc)
+        if not pending and self.watch:
+            os.close(self.watch.fd)
+            self.watch = None
+        for path in reversed(list(self.owned)):
+            if pending and self.root and path.is_relative_to(self.root):
+                continue
+            try:
+                token = self.owned[path]
+                if (path.parent == self.logs and path in self.handles
+                        and os.fstat(self.handles[path]).st_nlink == 0):
+                    # Winston unlinks compressed inputs and expired archives.
+                    check(self.logs, self.owned[self.logs])
+                    if not os.path.lexists(path):
+                        os.close(self.handles.pop(path))
+                        del self.owned[path]
+                        continue
+                check(path, token)
+                if stat.S_ISDIR(token[-1][2]):
+                    if path in (self.logs, self.cache, self.pkg):
+                        other = next((p for p in path.iterdir() if p not in self.owned), None)
+                        if other is not None:
+                            kind = "log" if path == self.logs else "Viewer"
+                            raise OSError(f"unrecognized {kind} entry left in place: {other!r}")
+                    path.rmdir()
+                else:
+                    if path in self.handles and os.fstat(self.handles[path]).st_nlink != 1:
+                        raise OSError(f"refusing to remove linked file: {path}")
+                    if path.parent == self.pkg and not self.verified_asset(path, self.handles[path]):
+                        raise OSError(f"refusing to remove changed asset: {path}")
+                    path.unlink()
+                    if path in self.handles:
+                        os.close(self.handles.pop(path))
+                del self.owned[path]
+            except OSError as exc:
+                errors.append(f"{path}: {exc}")
+        if errors:
+            emit(f"Cleanup incomplete: {errors}")
+        return not errors
+
+
+if __name__ == "__main__":
+    session = Session(arguments())
+    status = 1
+    try:
+        status = session.run()
+    except Exception as exc:
+        emit(f"BlobToolKit failed: {exc}")
+        if session.root and (fd := session.handles.get(session.root / "service.log")) is not None:
+            with contextlib.suppress(OSError):
+                emit(os.pread(fd, 3000, max(0, os.fstat(fd).st_size - 3000)).decode("utf-8", "replace"))
+    finally:
+        if not session.close():
+            status = 1
+    sys.exit(status)
