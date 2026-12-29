@@ -1,18 +1,39 @@
-# taf-blobtoolkit
+# BlobToolKit
 
-Use the [BlobToolKit](https://blobtoolkit.genomehubs.org/) CLI to create and
-inspect a BlobDir, select records, export a table or plot, and open one local
-dataset in a browser. The TAFFISH tool `blobtoolkit` provides the command
-`taf-blobtoolkit` and image `ghcr.io/taffish/blobtoolkit:4.6.0-r1`.
+BlobToolKit helps assess genome assembly quality by displaying and filtering records in local BlobDir datasets.
 
-**Protect the original.** Use a new, dedicated output directory for each run.
-Keep backups elsewhere. In 4.6.0, a failed replacement can already have
-removed files, and a filter that exits successfully can keep every record.
-See [File safety](#file-safety) before modifying a dataset.
+> If you use TAFFISH in your research, please [cite the TAFFISH paper](https://doi.org/10.1093/bioinformatics/btag825).
 
-## Installation and command dispatch
+**TAFFISH Tool** · `blobtoolkit` · `4.6.0-r1` · [Upstream](https://blobtoolkit.genomehubs.org/) · [TAFFISH Hub](https://taffish.github.io/en/apps/blobtoolkit/4.6.0-r1/)
 
-Once 4.6.0-r1 appears in the Hub index, install the exact release with
+**[Installation](#installation) · [Quick Start](#quick-start) · [Usage](#usage) · [Web Interface](#web-interface) · [Inputs and Outputs](#inputs-and-outputs) · [Technical Details](#technical-details) · [Citation](#license-and-citation)**
+
+## Installation
+
+New to TAFFISH? [Install TAFFISH](https://github.com/taffish/taffish-docs/blob/main/en/quick-start.en.md#install-taffish) and prepare a supported container backend first.
+
+Container platforms: `linux/amd64`.
+
+```sh
+taf update
+taf install blobtoolkit 4.6.0-r1
+```
+
+## Quick Start
+
+Start in a private, writable directory containing `assembly.fa` and choose an unused `Mini` directory name.
+
+```sh
+taf-blobtoolkit-v4.6.0-r1 blobtools create --fasta assembly.fa Mini
+```
+
+Read `Mini/meta.json` for the dataset description and `Mini/length.json` for lengths in FASTA record order.
+
+## Usage
+
+### Installation and command dispatch
+
+Install the exact release from TAFFISH Hub with
 
 ```sh
 taf update
@@ -78,7 +99,8 @@ taf-blobtoolkit blobtools filter --param length--Min=20 \
   --table "'Case With Spaces/out table.tsv'" "'Case With Spaces/Demo'"
 ```
 
-## Local files and plots
+<details>
+<summary>Local files and plots</summary>
 
 Run in a writable, private working directory. This example writes two
 artificial records. Choose a new folder to avoid overwriting existing files.
@@ -121,7 +143,7 @@ own complete BlobDir or run `validate --basic Mini` on the new dataset above.
 The same distinction applies to `btk blobtools validate --example`.
 Check that your intended file exists before interpreting the result.
 
-### File safety
+#### File safety
 
 The wrapper preserves the following upstream 4.6.0 behaviors. Work on
 disposable copies. Keep original inputs, backups, logs and unrelated files
@@ -161,7 +183,7 @@ before accepting changes.
   The table already includes identifiers. Leave it out of `--table-fields`
   to avoid duplicate column names.
 
-### Import checks
+#### Import checks
 
 * Avoid headerless `--bed` in 4.6.0. The first row can become a header.
   In a two-row example (ends 32 and 12), `create` kept only the second
@@ -189,7 +211,7 @@ before accepting changes.
   request for that link even without the flag. These paths store the URL
   template without verifying it. Check its destination before opening it.
 
-### Alignment files
+#### Alignment files
 
 Use a separate writable copy of each alignment and its matching indexes.
 Keep the originals and backups elsewhere. Check both the result and
@@ -216,7 +238,19 @@ both commands aborted (134) on read-only BAM or CRAM.
 Do not rely on a read-only alignment for operations that need an index
 created or replaced.
 
-## Private browser session
+</details>
+
+### TAFFISH help
+
+```sh
+taf-blobtoolkit-v4.6.0-r1 --help
+```
+
+See [this release on TAFFISH Hub](https://taffish.github.io/en/apps/blobtoolkit/4.6.0-r1/) for the original help and, where available, structured guides, parameters and command previews.
+
+## Web Interface
+
+### Private browser session
 
 First create `Mini` above. The TAFFISH helper `blobtoolkit-serve` runs the
 unmodified upstream API and Viewer together. It checks the input, ports,
@@ -325,7 +359,7 @@ requirements. An undefined y axis in a direct blob plot can abort with
 exit 134. Check the available fields before exporting, and verify the file
 even when the command succeeds.
 
-### Original viewer commands
+#### Original viewer commands
 
 The previous `blobtools view --local Mini` and `--ports 8100-8199 --local`
 forms remain available. `blobtools host` and `blobtoolkit-host` are deprecated.
@@ -442,7 +476,9 @@ processes have stopped and the socket no longer accepts connections.
 Remove only this run's verified scratch files. Leave shared X11 paths and
 unrecognized files alone.
 
-## Inputs and external resources
+## Inputs and Outputs
+
+### Inputs and external resources
 
 Use matching project inputs. Prepare BUSCO, Compleasm, alignment and
 BLAST/DIAMOND outputs with the producing tools. Consult
@@ -474,7 +510,29 @@ Resource licenses and access terms belong to the respective providers.
 The project determines the matching data release. No default taxonomy,
 analysis threshold or scientific acceptance criterion is selected.
 
-## Running from source
+## Technical Details
+
+Release: [v4.6.0-r1](https://github.com/taffish/blobtoolkit/tree/v4.6.0-r1) · [Package manifest](https://github.com/taffish/blobtoolkit/blob/04ef0c2e673a132eb46d9376b187f7cb6a8eccee/taffish.toml) · Image: `ghcr.io/taffish/blobtoolkit:4.6.0-r1`
+
+<details>
+<summary>Package overview</summary>
+
+Use the [BlobToolKit](https://blobtoolkit.genomehubs.org/) CLI to create and
+inspect a BlobDir, select records, export a table or plot, and open one local
+dataset in a browser. The TAFFISH tool `blobtoolkit` provides the command
+`taf-blobtoolkit` and image `ghcr.io/taffish/blobtoolkit:4.6.0-r1`.
+
+**Protect the original.** Use a new, dedicated output directory for each run.
+Keep backups elsewhere. In 4.6.0, a failed replacement can already have
+removed files, and a filter that exits successfully can keep every record.
+See [File safety](#file-safety) before modifying a dataset.
+
+</details>
+
+<details>
+<summary>Running from source</summary>
+
+### Running from source
 
 With the matching image available, use the built launcher from the project
 root. Development-mode `taf run` can buffer service output until interruption.
@@ -490,7 +548,10 @@ TAFFISH_DOCKER_RUN_ARGS="-p 127.0.0.1:8801:8080 -p 127.0.0.1:8802:8000" \
 "$tool" blobtoolkit-serve --host-port 8801 --host-api-port 8802 Mini
 ```
 
-## Versions, platforms and checks
+</details>
+
+<details>
+<summary>Versions, platforms and checks</summary>
 
 The CLI, `btk` and Host come from [tag 4.6.0](https://github.com/genomehubs/blobtoolkit/tree/4.6.0),
 commit `d50f420f1616520f7a2de02907eae02819fabd8c`.
@@ -523,7 +584,13 @@ These checks used artificial data. The client used local forwarding.
 Site-specific SSH, firewall and external resource access need a separate
 check on the deployment host.
 
-## License and citation
+</details>
+
+## License and Citation
+
+TAFFISH packaging: `Apache-2.0`.
+
+Upstream license information: MIT.
 
 TAFFISH packaging uses Apache-2.0. Upstream BlobToolKit uses MIT.
 The image includes the upstream notices under
@@ -536,3 +603,7 @@ and [Bioconda package](https://anaconda.org/bioconda/blobtoolkit).
   [doi:10.1534/g3.119.400908](https://doi.org/10.1534/g3.119.400908).
 * Challis R, Blaxter M. Snail plots are badges of genome assembly quality.
   bioRxiv, 2025. [doi:10.1101/2025.11.20.689594](https://doi.org/10.1101/2025.11.20.689594).
+
+### Citing TAFFISH
+
+Han K et al. [TAFFISH: shell-native command-level reproducibility for bioinformatics](https://doi.org/10.1093/bioinformatics/btag825). *Bioinformatics*. 2026;42(12):btag825.
