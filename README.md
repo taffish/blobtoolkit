@@ -8,6 +8,16 @@ BlobToolKit helps assess genome assembly quality by displaying and filtering rec
 
 **[Installation](#installation) · [Quick Start](#quick-start) · [Usage](#usage) · [Web Interface](#web-interface) · [Inputs and Outputs](#inputs-and-outputs) · [Technical Details](#technical-details) · [Citation](#license-and-citation)**
 
+## What's Included
+
+BlobToolKit 4.6.0 includes command-line tools and local browser services for Linux amd64. Name a program after the launcher.
+
+- **Assembly reports** — `blobtools` is the default for creating, validating and plotting BlobDirs. `btk` also dispatches BlobTools commands. The pipeline and production taxonomy files are separate.
+- **Local browsing** — `blobtoolkit-serve` starts `blobtoolkit-viewer` and `blobtoolkit-api` from the 4.5.4 release. Keep both ports private. There is no login or TLS.
+- **Rendering and older services** — `blobtk` provides local rendering. `btk blobtools` dispatches BlobTools commands. The original `blobtoolkit-host` and `blobtools host` interfaces are deprecated.
+
+Use fresh working copies. Replacement and removal can delete existing files even on failure. Link checks can send identifiers over the network.
+
 ## Installation
 
 New to TAFFISH? [Install TAFFISH](https://github.com/taffish/taffish-docs/blob/main/en/quick-start.en.md#install-taffish) and prepare a supported container backend first.
