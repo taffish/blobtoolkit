@@ -8,7 +8,7 @@ BlobToolKit is developed by the [BlobToolKit project](https://blobtoolkit.genome
 
 **TAFFISH Tool** · `blobtoolkit` · `4.6.0-r1`
 
-📖 **Usage guide** — Explore commands and parameters on [TAFFISH Hub](https://taffish.github.io/en/apps/blobtoolkit/4.6.0-r1/).\
+📖 **Usage guide** — See how to install and use this version on [TAFFISH Hub](https://taffish.github.io/en/apps/blobtoolkit/4.6.0-r1/).\
 📦 **Container images** — Available on [Docker Hub](https://hub.docker.com/r/taffish/blobtoolkit) and [GHCR](https://github.com/taffish/blobtoolkit/pkgs/container/blobtoolkit).
 
 **[Installation](#installation) · [Quick Start](#quick-start) · [Usage](#usage) · [Web Interface](#web-interface) · [Inputs and Outputs](#inputs-and-outputs) · [Technical Details](#technical-details) · [Citation](#license-and-citation)**
