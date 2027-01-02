@@ -2,9 +2,14 @@
 
 BlobToolKit helps assess genome assembly quality by displaying and filtering records in local BlobDir datasets.
 
-> If you use TAFFISH in your research, please [cite the TAFFISH paper](https://doi.org/10.1093/bioinformatics/btag825).
+BlobToolKit is developed by the [BlobToolKit project](https://blobtoolkit.genomehubs.org/). [TAFFISH](https://taffish.com) maintains this package and its container images.
 
-**TAFFISH Tool** · `blobtoolkit` · `4.6.0-r1` · [Upstream](https://blobtoolkit.genomehubs.org/) · [TAFFISH Hub](https://taffish.github.io/en/apps/blobtoolkit/4.6.0-r1/)
+> If you find TAFFISH useful in your research, please [cite our paper](https://doi.org/10.1093/bioinformatics/btag825).
+
+**TAFFISH Tool** · `blobtoolkit` · `4.6.0-r1`
+
+📖 **Usage guide** — Explore commands and parameters on [TAFFISH Hub](https://taffish.github.io/en/apps/blobtoolkit/4.6.0-r1/).\
+📦 **Container images** — Available on [Docker Hub](https://hub.docker.com/r/taffish/blobtoolkit) and [GHCR](https://github.com/taffish/blobtoolkit/pkgs/container/blobtoolkit).
 
 **[Installation](#installation) · [Quick Start](#quick-start) · [Usage](#usage) · [Web Interface](#web-interface) · [Inputs and Outputs](#inputs-and-outputs) · [Technical Details](#technical-details) · [Citation](#license-and-citation)**
 
